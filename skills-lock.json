@@ -13,6 +13,11 @@
       "skillPath": "skills/apple-design/SKILL.md",
       "computedHash": "0190417d092a0df447b000154e39733ea6d97efad6d3bec8a6ce3845aeb88914"
     },
+    "commit": {
+      "source": "./skills",
+      "sourceType": "local",
+      "computedHash": "6c94a231eed8243c4f0081f92906711170232754a4bb55cf826323fffa0b7d88"
+    },
     "find-animation-opportunities": {
       "source": "emilkowalski/skills",
       "sourceType": "github",
