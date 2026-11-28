@@ -95,7 +95,7 @@ async fn fetch_and_parse(
     let latest = feed
         .entries
         .into_iter()
-        .max_by_key(|entry| entry.published.or(entry.updated))
+        .max_by_key(|entry| entry.published.clone().or_else(|| entry.updated.clone()))
         .map(to_entry);
     Ok((latest, total))
 }
@@ -127,7 +127,7 @@ fn to_entry(entry: feed_rs::model::Entry) -> LinkFeedEntry {
         published: entry
             .published
             .or(entry.updated)
-            .map(|date| date.to_rfc3339()),
+            .map(|date| date.to_string()),
     }
 }
 

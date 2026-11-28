@@ -65,7 +65,9 @@ pub fn generate_jwt(user_id: ObjectId, is_owner: bool, secret: &str) -> Result<S
     let claims = JwtClaims::new(user_id, is_owner);
 
     let header = Header::new(Algorithm::HS256);
-    let encoding_key = EncodingKey::from_secret(secret.as_bytes());
+    // jsonwebtoken 12 起 from_secret 返回 Result（空密钥等无效输入报错）
+    let encoding_key = EncodingKey::from_secret(secret.as_bytes())
+        .map_err(|e| JwtError::TokenGenerationFailed(e.to_string()))?;
 
     encode(&header, &claims, &encoding_key)
         .map_err(|e| JwtError::TokenGenerationFailed(e.to_string()))
@@ -73,7 +75,8 @@ pub fn generate_jwt(user_id: ObjectId, is_owner: bool, secret: &str) -> Result<S
 
 /// Verify a JWT token and extract claims
 pub fn verify_jwt(token: &str, secret: &str) -> Result<JwtClaims, JwtError> {
-    let decoding_key = DecodingKey::from_secret(secret.as_bytes());
+    let decoding_key = DecodingKey::from_secret(secret.as_bytes())
+        .map_err(|e| JwtError::TokenVerificationFailed(e.to_string()))?;
     let mut validation = Validation::new(Algorithm::HS256);
     validation.validate_exp = true;
 
