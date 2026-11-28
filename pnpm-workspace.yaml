@@ -99,3 +99,5 @@ minimumReleaseAgeExclude:
   - exifreader@4.52.0
   - react-hook-form@7.91.0
   - '@hookform/resolvers@7.0.0'
+  - react-resizable-panels@4.26.0
+  - undici@8.14.0

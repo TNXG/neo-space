@@ -9,7 +9,6 @@ import {
 } from "../../content/Footnote/footnote-utils";
 
 // Static regex patterns to avoid re-compilation
-const WHITESPACE_REGEX = /\s+/;
 const LAST_WORD_REGEX = /(\S+)(\s*)$/;
 const HEADING_TAG_REGEX = /^h\d$/;
 
@@ -18,11 +17,10 @@ function isElement(node: unknown): node is Element {
 }
 
 function getClassNames(node: Element) {
+  // @types/hast 3.0.5 起 Properties 为显式属性声明，className 恒为 Array<string> | undefined
   const className = node.properties.className;
   if (Array.isArray(className))
     return className.map(String);
-  if (typeof className === "string")
-    return className.split(WHITESPACE_REGEX).filter(Boolean);
   return [];
 }
 
