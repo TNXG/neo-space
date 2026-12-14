@@ -7,9 +7,10 @@ import { Icon } from "@/lib/icons/inline-icon"
 import { cn } from "@/lib/utils"
 
 function Drawer({
+  handleOnly = true,
   ...props
 }: React.ComponentProps<typeof DrawerPrimitive.Root>) {
-  return <DrawerPrimitive.Root data-slot="drawer" {...props} />
+  return <DrawerPrimitive.Root data-slot="drawer" handleOnly={handleOnly} {...props} />
 }
 
 function DrawerTrigger({
@@ -94,8 +95,10 @@ function DrawerContent({
         )}
         {...props}
       >
-        {/* 拖拽指示器 - 仅在底部方向显示，使用 muted 颜色 */}
-        <div className="mx-auto mt-4 hidden h-1.5 w-20 shrink-0 rounded-full bg-muted group-data-[vaul-drawer-direction=bottom]/drawer-content:block" />
+        {/* 拖拽手柄 - 仅底部方向显示；侧边抽屉没有手柄，内容区不可拖动。 */}
+        <div className="mx-auto mt-4 hidden shrink-0 group-data-[vaul-drawer-direction=bottom]/drawer-content:block">
+          <DrawerPrimitive.Handle data-slot="drawer-handle" className="cursor-grab active:cursor-grabbing" />
+        </div>
         
         {children}
 

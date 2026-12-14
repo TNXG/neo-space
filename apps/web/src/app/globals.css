@@ -701,3 +701,16 @@ i,
   margin-right: 0.05em;
 }
 
+/* Vaul 在桌面端给整个抽屉注入 user-select: none，会让表单弹层无法正常选中和复制文本；
+   拖拽已由 handleOnly 限制到手柄，这里恢复文本选择并让手柄跟随主题色。 */
+[data-slot="drawer-content"][data-vaul-drawer] {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+[data-slot="drawer-content"] [data-slot="drawer-handle"] {
+  width: 5rem;
+  height: 0.375rem;
+  background: var(--muted);
+}
+
