@@ -1,106 +1,124 @@
-import type { Paragraph, Root, RootContent } from "mdast";
-import { SKIP, visit } from "unist-util-visit";
+import type { Root, RootContent } from "mdast";
+import { parseSiteMarker, tagNameForKind } from "@neo-space/editor/container-syntax";
 
-const CONTAINER_START_REGEX = /^::: *(\w+)(?: *\{([^}]*)\})? *$/;
-const CONTAINER_END_REGEX = /^::: *$/;
-const CONTAINER_TYPES: Record<string, true> = {
-  gallery: true, banner: true, grid: true, masonry: true, info: true, success: true,
-  warn: true, error: true, warning: true, danger: true, note: true,
+type BlockParent = RootContent & { children: RootContent[] };
+
+interface ContainerFrame {
+  kind: string;
+  params: string;
+  children: RootContent[];
+}
+
+const BLOCK_PARENT_TYPES: Record<string, true> = {
+  blockquote: true,
+  list: true,
+  listItem: true,
+  footnoteDefinition: true,
+  containerBlock: true,
+};
+
+const createContainer = (frame: ContainerFrame): RootContent => ({
+  type: "containerBlock",
+  data: {
+    hName: "div",
+    hProperties: {
+      "data-container-type": frame.kind,
+      "data-container-params": frame.params,
+    },
+  },
+  children: frame.children,
+} as unknown as RootContent);
+
+const literalParagraph = (value: string): RootContent => ({
+  type: "paragraph",
+  children: [{ type: "text", value }],
+});
+
+const openTagSource = (kind: string, props: string) => {
+  const attrs = props.trim() ? ` ${props.trim()}` : "";
+  return `<${tagNameForKind(kind)}${attrs}>`;
 };
 
 /**
- * 读取段落边界的纯文本行；代码块和图片节点不作为容器标记。
- * @param node Markdown 块
- * @param start 是否读取首行
- * @returns 边界文本
+ * 递归把预处理后的容器标记组装成 mdast 容器块，支持嵌套；未闭合标签保持原文。
+ * @param parent 需要转换的父节点
  */
-const boundaryLine = (node: RootContent, start: boolean) => {
-  if (node.type !== "paragraph") return "";
-  const text = start ? node.children[0] : node.children.at(-1);
-  if (text?.type !== "text") return "";
-  return (start ? text.value.split("\n")[0] : text.value.split("\n").at(-1)) ?? "";
-};
+const transformChildren = (parent: { children: RootContent[] }) => {
+  const output: RootContent[] = [];
+  const stack: ContainerFrame[] = [];
+  const append = (node: RootContent) => {
+    const frame = stack.at(-1);
+    if (frame) frame.children.push(node);
+    else output.push(node);
+  };
 
-/**
- * 只移除容器标记及相邻换行，保留同一段落中的图片、格式和正文。
- * @param node 边界段落
- * @param start 是否移除首行
- * @returns 不含标记的段落副本
- */
-const withoutMarker = (node: Paragraph, start: boolean): Paragraph => {
-  const children = [...node.children];
-  const index = start ? 0 : children.length - 1;
-  const text = children[index];
-  if (text?.type !== "text") return node;
-  const value = text.value.replace(start ? /^[^\n]*(?:\n|$)/ : /(?:\n)?[^\n]*$/, "");
-  if (value) children[index] = { ...text, value };
-  else {
-    children.splice(index, 1);
-    if (start && children[0]?.type === "break") children.shift();
-    if (!start && children.at(-1)?.type === "break") children.pop();
+  for (const child of parent.children) {
+    const marker = child.type === "html" ? parseSiteMarker(child.value) : null;
+    if (!marker) {
+      append(child);
+      continue;
+    }
+    if (marker.type === "self") {
+      append(createContainer({ kind: marker.kind, params: marker.props, children: [] }));
+    } else if (marker.type === "open") {
+      stack.push({ kind: marker.kind, params: marker.props, children: [] });
+    } else {
+      const frame = stack.at(-1);
+      if (!frame || frame.kind !== marker.kind) {
+        append(literalParagraph(`</${tagNameForKind(marker.kind)}>`));
+        continue;
+      }
+      stack.pop();
+      append(createContainer(frame));
+    }
   }
-  return { ...node, children };
+
+  // 未闭合容器按 JSX 原文还原，避免吞掉后续正文。
+  while (stack.length) {
+    const frame = stack.pop() as ContainerFrame;
+    append(literalParagraph(openTagSource(frame.kind, frame.params)));
+    for (const child of frame.children) append(child);
+  }
+
+  parent.children = output;
+  for (const child of output) {
+    if (Object.hasOwn(BLOCK_PARENT_TYPES, child.type)) transformChildren(child as BlockParent);
+  }
 };
 
 /**
- * Remark 插件：解析自定义容器语法
- *
- * 支持的容器类型：
- * - ::: gallery - 图片画廊
- * - ::: banner {type} - 提示横幅
- * - ::: grid {params} - 网格布局
- * - ::: masonry {params} - 瀑布流布局
- * - ::: info/success/warn/error - 快捷横幅
+ * Remark 插件：把预处理后的 JSX 风格站点组件标记组装为容器块。
+ * 支持的标签：Card、Cards、Gallery、Banner、Grid、Masonry、Info、Success、Warn、Warning、Error、Danger、Note。
  */
 export function remarkContainer() {
   return (tree: Root) => {
-    visit(tree, "paragraph", (node, index, parent) => {
-      if (index === undefined || !parent) return;
-      const match = CONTAINER_START_REGEX.exec(boundaryLine(node, true));
-      if (!match || !Object.hasOwn(CONTAINER_TYPES, match[1])) return;
-
-      const siblings = parent.children as RootContent[];
-      const endIndex = siblings.findIndex((sibling, i) => i >= index && CONTAINER_END_REGEX.test(boundaryLine(sibling, false)));
-      if (endIndex === -1) return;
-
-      const content = siblings.slice(index, endIndex + 1);
-      content[0] = withoutMarker(content[0] as Paragraph, true);
-      content[content.length - 1] = withoutMarker(content.at(-1) as Paragraph, false);
-      const container = {
-        type: "containerBlock",
-        data: {
-          hName: "div",
-          hProperties: {
-            "data-container-type": match[1],
-            "data-container-params": match[2] ?? "",
-          },
-        },
-        children: content.filter(child => child.type !== "paragraph" || child.children.length > 0),
-      };
-
-      // 整段只替换一次，不能再次删除已移动的索引，否则会吞掉后文。
-      siblings.splice(index, endIndex - index + 1, container as unknown as RootContent);
-      return [SKIP, index + 1];
-    });
+    transformChildren(tree);
   };
 }
 
 /**
- * 解析容器参数
- * 例如：cols=2,gap=4,rows=2
+ * 解析组件属性，兼容引号属性、花括号值与旧式逗号分隔。
+ * 例如：cols={4} / title="浙江大学" subtitle="自动化（控制）" meta="August 2026 - Present"
+ * @param params 属性原文
+ * @returns 参数键值表
  */
 export function parseContainerParams(params: string): Record<string, string> {
   const result: Record<string, string> = {};
-  if (!params)
-    return result;
+  if (!params) return result;
 
-  const pairs = params.split(",");
-  for (const pair of pairs) {
-    const [key, value] = pair.split("=").map(s => s.trim());
-    if (key && value) {
-      result[key] = value;
+  const entry = /([\w-]+)(?:\s*=\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|\{([^}]*)\}|([^\s,]+)))?/g;
+  for (const match of params.matchAll(entry)) {
+    const key = match[1];
+    const quoted = match[2] ?? match[3];
+    let value = "";
+    if (quoted !== undefined) {
+      value = quoted.replace(/\\(["'\\])/g, "$1");
+    } else if (match[4] !== undefined) {
+      value = match[4].trim().replace(/^(["'])(.*)\1$/, "$2");
+    } else {
+      value = match[5] ?? "";
     }
+    result[key] = value;
   }
-
   return result;
 }

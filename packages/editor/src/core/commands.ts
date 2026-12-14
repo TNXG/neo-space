@@ -8,6 +8,7 @@ import { wrapInList } from "@milkdown/kit/prose/schema-list";
 import { NodeSelection, TextSelection } from "@milkdown/kit/prose/state";
 import { insertTableCommand } from "@milkdown/kit/preset/gfm";
 import { callCommand, insert } from "@milkdown/kit/utils";
+import { preprocessSiteComponents, serializeSiteComponent } from "../syntax/container-syntax";
 
 export type InlineFormat = "strong" | "emphasis" | "strike_through" | "inlineCode" | "site_mark" | "site_spoiler" | "link";
 export type BlockFormat = "paragraph" | "h1" | "h2" | "h3" | "h4" | "blockquote" | "bullet_list" | "ordered_list" | "task_list" | "code_block";
@@ -157,7 +158,7 @@ export const createCommands = (editor: Editor): EditorCommands => {
    * @param markdown 要插入的 Markdown
    */
   const insertAtom = (markdown: string) => {
-    run(insert(markdown));
+    run(insert(preprocessSiteComponents(markdown)));
     const { state, dispatch } = view();
     const { $from } = state.selection;
     const before = $from.nodeBefore ?? state.doc.resolve(Math.max(0, $from.before($from.depth))).nodeBefore;
@@ -186,7 +187,7 @@ export const createCommands = (editor: Editor): EditorCommands => {
     insertDivider: () => run(callCommand("InsertHr")),
     insertImage: (src: string, alt = "") => run(callCommand("InsertImage", { src, alt })),
     insertMath: () => insertAtom("$$\n\n$$"),
-    insertContainer: (kind: string, body: string, params = "") => insertAtom(`::: ${kind}${params ? ` {${params}}` : ""}\n${body}\n:::`),
+    insertContainer: (kind: string, body: string, params = "") => insertAtom(serializeSiteComponent(kind, params, body)),
     focus: () => view().focus(),
   };
 };

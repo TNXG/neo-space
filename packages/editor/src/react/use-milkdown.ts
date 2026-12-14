@@ -12,6 +12,7 @@ import { replaceAll } from "@milkdown/kit/utils";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createCommands, readFormatState } from "../core/commands";
 import { createSiteEditor } from "../core/create-editor";
+import { preprocessSiteComponents } from "../syntax/container-syntax";
 
 export interface UseMilkdownOptions {
   value: string;
@@ -101,7 +102,7 @@ export function useMilkdown(options: UseMilkdownOptions): MilkdownHandle {
     emitted.current = options.value;
     replacing.current = true;
     try {
-      editor.action(replaceAll(options.value, true));
+      editor.action(replaceAll(preprocessSiteComponents(options.value), true));
       baseline.current = { doc: editor.ctx.get(editorViewCtx).state.doc, markdown: options.value };
     } finally {
       replacing.current = false;

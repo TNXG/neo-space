@@ -3,6 +3,7 @@ import type { PluggableList } from "unified";
 import ReactMarkdown from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import type { ContentMeta } from "@/types/api";
+import { preprocessSiteComponents } from "@neo-space/editor/container-syntax";
 import { ImageMetadataProvider } from "../content/ImageMetadataProvider";
 
 import { FootnoteNavigator } from "../content/Footnote/FootnoteNavigator";
@@ -27,6 +28,7 @@ interface MarkdownRendererProps {
  */
 export async function MarkdownRenderer({ content, className = "", meta }: MarkdownRendererProps) {
   const hasMath = MATH_CONTENT_REGEX.test(content);
+  const rendered = preprocessSiteComponents(content);
   const [highlighter, mediaCards] = await Promise.all([
     getHighlighter(collectCodeLanguages(content)),
     resolveMediaCards(content),
@@ -45,7 +47,7 @@ export async function MarkdownRenderer({ content, className = "", meta }: Markdo
         <FootnoteNavigator>
           <div className={`markdown-body ${className}`}>
             <ReactMarkdown remarkPlugins={markdownRemarkPlugins} rehypePlugins={rehypePlugins} components={createMarkdownComponents(mediaCards)}>
-              {content}
+              {rendered}
             </ReactMarkdown>
           </div>
         </FootnoteNavigator>

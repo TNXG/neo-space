@@ -6,6 +6,7 @@ import { Banner } from "./Banner";
 import { Gallery } from "./Gallery";
 import { GridImages } from "./GridImages";
 import { MasonryImages } from "./MasonryImages";
+import { parseSiteCardVariant, parseSiteCardWatermarkTone, SiteCard, SiteCards } from "./SiteCard";
 
 interface ContainerBlockProps {
   type: string;
@@ -27,14 +28,49 @@ export function ContainerBlock({ type, params = "", children, images }: Containe
 
   const normalizedType = typeMap[type] || type;
 
+  // 通用卡片组：子项为嵌套的 card 容器
+  if (normalizedType === "cards") {
+    const parsedParams = parseContainerParams(params);
+    return (
+      <SiteCards
+        title={parsedParams.title}
+        variant={parseSiteCardVariant(parsedParams.variant)}
+        tone={parseSiteCardWatermarkTone(parsedParams.tone)}
+      >
+        {children}
+      </SiteCards>
+    );
+  }
+
+  // 通用卡片：默认采用无阴影纸感玻璃，可通过 variant="legacy" 切回旧版样式
+  if (normalizedType === "card") {
+    const parsedParams = parseContainerParams(params);
+    return (
+      <SiteCard
+        title={parsedParams.title}
+        subtitle={parsedParams.subtitle}
+        meta={parsedParams.meta ?? parsedParams.date ?? parsedParams.period}
+        image={parsedParams.image}
+        href={parsedParams.href}
+        variant={parseSiteCardVariant(parsedParams.variant)}
+        tone={parseSiteCardWatermarkTone(parsedParams.tone)}
+      >
+        {children}
+      </SiteCard>
+    );
+  }
+
   // Gallery 容器
   if (normalizedType === "gallery") {
     return <Gallery images={images} />;
   }
 
-  // Banner 容器（带参数）
-  if (normalizedType === "banner" && params) {
-    const bannerType = params as "info" | "success" | "warn" | "error";
+  // Banner 容器（带 type 属性）
+  if (normalizedType === "banner") {
+    const parsedParams = parseContainerParams(params);
+    const bannerType = ["info", "success", "warn", "error"].includes(parsedParams.type)
+      ? parsedParams.type as "info" | "success" | "warn" | "error"
+      : "info";
     return <Banner type={bannerType}>{children}</Banner>;
   }
 

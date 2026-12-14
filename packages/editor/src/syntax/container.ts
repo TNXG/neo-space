@@ -1,9 +1,7 @@
 import type { Root, RootContent } from "mdast";
 import { $ctx, $nodeSchema, $remark, $view } from "@milkdown/kit/utils";
+import { parseSiteComponent, parseSiteMarker, restoreSiteComponents, serializeSiteComponent, tagNameForKind } from "./container-syntax";
 import { createSourceView } from "./source-view";
-
-const CONTAINER_START = /^::: *(\w+)(?: *\{([^}]*)\})? *$/;
-const CONTAINER_END = /^::: *$/;
 
 interface ContainerNode {
   type: "siteContainer";
@@ -12,62 +10,114 @@ interface ContainerNode {
   value: string;
 }
 
-/**
- * 读取段落首行纯文本；容器标记一定独占段落首行。
- * @param node mdast 节点
- * @returns 首个文本子节点的值
- */
-const firstLine = (node: RootContent): string | null => {
-  if (node.type !== "paragraph") return null;
-  const head = node.children[0];
-  return head?.type === "text" ? head.value.split("\n")[0] : null;
+const BLOCK_PARENT_TYPES: Record<string, true> = {
+  blockquote: true,
+  list: true,
+  listItem: true,
+  footnoteDefinition: true,
+};
+
+const blockParent = (node: RootContent): node is RootContent & { children: RootContent[] } =>
+  Object.hasOwn(BLOCK_PARENT_TYPES, node.type);
+
+const literalParagraph = (value: string): RootContent => ({
+  type: "paragraph",
+  children: [{ type: "text", value }],
+});
+
+const openTagSource = (kind: string, props: string) => {
+  const attrs = props.trim() ? ` ${props.trim()}` : "";
+  return `<${tagNameForKind(kind)}${attrs}>`;
+};
+
+/** Milkdown 会把块级 HTML 注释降级成单文本段落，两种形态都要识别。 */
+const markerOf = (node: RootContent) => {
+  if (node.type === "html") return parseSiteMarker(node.value);
+  if (node.type !== "paragraph" || node.children.length !== 1) return null;
+  const child = node.children[0];
+  return child.type === "text" || child.type === "html" ? parseSiteMarker(child.value) : null;
 };
 
 /**
- * 读取段落末行，允许结束标记紧跟图片或正文而不额外插入空行。
- * @param node mdast 节点
- * @returns 最后一个文本子节点的末行
- */
-const lastLine = (node: RootContent): string | null => {
-  if (node.type !== "paragraph") return null;
-  const tail = node.children.at(-1);
-  return tail?.type === "text" ? tail.value.split("\n").at(-1) ?? null : null;
-};
-
-/**
- * 依据源码位置截取容器内原文，确保往返序列化不丢失任何站点私有语法。
- * @param source 原始 Markdown
+ * 依据预处理后的源码位置组装容器节点，确保嵌套 JSX 作为原文保留在容器内部。
+ * @param source 预处理后的 Markdown 源码
  * @returns remark 转换器
  */
 const remarkContainer = () => (tree: Root, file: { value?: unknown }) => {
   const source = typeof file.value === "string" ? file.value : "";
-  const children = tree.children;
-  for (let index = 0; index < children.length; index++) {
-    const match = CONTAINER_START.exec(firstLine(children[index]) ?? "");
-    if (!match) continue;
-    const end = children.findIndex((node, i) => i >= index && CONTAINER_END.test((lastLine(node) ?? "").trim()));
-    if (end === -1) continue;
+  const transform = (parent: { children: RootContent[] }) => {
+    const children = parent.children;
+    const result: RootContent[] = [];
 
-    const startOffset = children[index].position?.start.offset;
-    const endOffset = children[end].position?.end.offset;
-    if (startOffset === undefined || endOffset === undefined) continue;
-    const raw = source.slice(startOffset, endOffset);
-    const body = raw.split("\n").slice(1, -1).join("\n");
+    for (let index = 0; index < children.length; index++) {
+      const child = children[index];
+      const marker = markerOf(child);
+      if (!marker) {
+        result.push(child);
+        continue;
+      }
 
-    const node: ContainerNode = { type: "siteContainer", kind: match[1], params: match[2] ?? "", value: body.trim() };
-    children.splice(index, end - index + 1, node as unknown as RootContent);
-  }
+      if (marker.type === "self") {
+        result.push({ type: "siteContainer", kind: marker.kind, params: marker.props, value: "" } as unknown as RootContent);
+        continue;
+      }
+
+      if (marker.type === "close") {
+        result.push(literalParagraph(`</${tagNameForKind(marker.kind)}>`));
+        continue;
+      }
+
+      const stack = [marker.kind];
+      let matchIndex = -1;
+      for (let cursor = index + 1; cursor < children.length; cursor++) {
+        const sibling = children[cursor];
+        const siblingMarker = markerOf(sibling);
+        if (!siblingMarker) continue;
+        if (siblingMarker.type === "open") {
+          stack.push(siblingMarker.kind);
+          continue;
+        }
+        if (siblingMarker.type !== "close") continue;
+        if (stack.at(-1) !== siblingMarker.kind) continue;
+        stack.pop();
+        if (!stack.length) {
+          matchIndex = cursor;
+          break;
+        }
+      }
+
+      if (matchIndex === -1) {
+        result.push(literalParagraph(openTagSource(marker.kind, marker.props)));
+        continue;
+      }
+
+      const openEnd = child.position?.end.offset;
+      const closeStart = children[matchIndex].position?.start.offset;
+      const value = openEnd !== undefined && closeStart !== undefined
+        ? restoreSiteComponents(source.slice(openEnd, closeStart)).trim()
+        : "";
+      result.push({ type: "siteContainer", kind: marker.kind, params: marker.props, value } as unknown as RootContent);
+      index = matchIndex;
+    }
+
+    parent.children = result;
+    for (const child of result) {
+      if (blockParent(child)) transform(child);
+    }
+  };
+
+  transform(tree);
 };
 
 /**
- * 原样输出容器，参数为空时不追加花括号。
+ * 原样输出容器为 JSX 语法。
  * @returns remark-stringify 扩展
  */
 function stringifyContainer(this: { data: () => Record<string, unknown[]> }) {
   const extensions = (this.data().toMarkdownExtensions ??= []);
   extensions.push({
     handlers: {
-      siteContainer: (node: ContainerNode) => `::: ${node.kind}${node.params ? ` {${node.params}}` : ""}\n${node.value}\n:::`,
+      siteContainer: (node: ContainerNode) => serializeSiteComponent(node.kind, node.params, node.value),
     },
   });
 }
@@ -119,22 +169,20 @@ export const blockPreviewCtx = $ctx<{ render?: BlockPreviewRenderer }, "siteBloc
  * @returns 容器源码
  */
 export const containerMarkdown = (attrs: Record<string, unknown>) =>
-  `::: ${String(attrs.kind)}${attrs.params ? ` {${String(attrs.params)}}` : ""}\n${String(attrs.value)}\n:::`;
+  serializeSiteComponent(String(attrs.kind), String(attrs.params ?? ""), String(attrs.value ?? ""));
 
 const CONTAINER_LABELS: Record<string, string> = {
-  gallery: "画廊", banner: "横幅", grid: "网格", masonry: "瀑布流", info: "信息", success: "成功", warn: "警告", warning: "警告", error: "错误", danger: "危险", note: "备注",
+  gallery: "画廊", banner: "横幅", grid: "网格", masonry: "瀑布流", info: "信息", success: "成功", warn: "警告", warning: "警告", error: "错误", danger: "危险", note: "备注", card: "卡片", cards: "卡片组",
 };
 
 export const containerView = $view(containerSchema.node, ctx => createSourceView({
-  label: node => `容器 · ${CONTAINER_LABELS[node.attrs.kind as string] ?? node.attrs.kind}`,
-  placeholder: "容器内容，支持 Markdown",
+  label: node => `组件 · ${CONTAINER_LABELS[node.attrs.kind as string] ?? node.attrs.kind}`,
+  placeholder: "组件内容，支持 Markdown",
   read: node => containerMarkdown(node.attrs),
-  write: (node, source) => {
-    const lines = source.split("\n");
-    const head = /^::: *(\w+)(?: *\{([^}]*)\})? *$/.exec(lines[0] ?? "");
-    const closed = lines.length > 1 && /^::: *$/.test(lines.at(-1) ?? "");
-    if (!head) return { value: source };
-    return { kind: head[1], params: head[2] ?? "", value: lines.slice(1, closed ? -1 : undefined).join("\n") };
+  write: (_node, source) => {
+    const parsed = parseSiteComponent(source);
+    if (!parsed) return { value: source };
+    return { kind: parsed.kind, params: parsed.props, value: parsed.value };
   },
   render: (host, node) => {
     const render = ctx.get(blockPreviewCtx.key).render;

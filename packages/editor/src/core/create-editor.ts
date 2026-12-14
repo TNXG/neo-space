@@ -13,6 +13,7 @@ import { trailing } from "@milkdown/kit/plugin/trailing";
 import { upload, uploadConfig } from "@milkdown/kit/plugin/upload";
 import { commonmark } from "@milkdown/kit/preset/commonmark";
 import { gfm } from "@milkdown/kit/preset/gfm";
+import { preprocessSiteComponents } from "../syntax/container-syntax";
 import { blockPreviewCtx, containerPlugins } from "../syntax/container";
 import { inlineMarks } from "../syntax/inline-marks";
 import { mathPlugins } from "../syntax/math";
@@ -42,7 +43,7 @@ export interface CreateEditorOptions {
 export const createSiteEditor = (options: CreateEditorOptions) => Editor.make()
   .config((ctx) => {
     ctx.set(rootCtx, options.root);
-    ctx.set(defaultValueCtx, options.value);
+    ctx.set(defaultValueCtx, preprocessSiteComponents(options.value));
     ctx.update(editorViewOptionsCtx, prev => ({
       ...prev,
       attributes: { "class": "ns-prose", "spellcheck": "false", "aria-label": "正文", "aria-multiline": "true", "role": "textbox" },

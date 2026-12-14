@@ -7,6 +7,7 @@ import { useDeferredValue, useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import type { ContentMeta } from "@/types/api";
+import { preprocessSiteComponents } from "@neo-space/editor/container-syntax";
 import { ImageMetadataProvider } from "../content/ImageMetadataProvider";
 
 import { FootnoteNavigator } from "../content/Footnote/FootnoteNavigator";
@@ -45,6 +46,7 @@ function useHighlighter(content: string) {
  */
 export function MarkdownRendererClient({ content, className = "", meta }: { content: string; className?: string; meta?: ContentMeta | null }) {
   const deferred = useDeferredValue(content);
+  const rendered = preprocessSiteComponents(deferred);
   const highlighter = useHighlighter(deferred);
   const hasMath = MATH_CONTENT_REGEX.test(deferred);
   const rehypePlugins: PluggableList = [
@@ -61,7 +63,7 @@ export function MarkdownRendererClient({ content, className = "", meta }: { cont
         <FootnoteNavigator>
           <div className={`markdown-body ${className}`}>
             <ReactMarkdown remarkPlugins={markdownRemarkPlugins} rehypePlugins={rehypePlugins} components={components}>
-              {deferred}
+              {rendered}
             </ReactMarkdown>
           </div>
         </FootnoteNavigator>

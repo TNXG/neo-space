@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./container-syntax": "./src/syntax/container-syntax.ts",
     "./styles.css": "./src/styles.css"
   },
   "scripts": {
