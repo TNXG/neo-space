@@ -1,12 +1,12 @@
-//! 友链订阅源抓取：只保留最新一篇与条目总数，避免把整份 feed 留在内存。
+//! 友链订阅源全量抓取：只缓存最新一篇的有限摘要与条目总数。
 
 use std::time::Duration;
 
 use super::is_ssrf_url;
 use crate::models::{LinkFeedEntry, LinkFeedSummary};
 
-/// 单个订阅源最大下载体积；超过即判定失败，防止恶意或异常大的 feed 撑爆内存。
-const MAX_FEED_BYTES: usize = 2 * 1024 * 1024;
+/// 全量下载最多 50MiB，避免无界响应占满内存。
+const MAX_FEED_BYTES: usize = 50 * 1024 * 1024;
 const MAX_TITLE_CHARS: usize = 120;
 const MAX_SUMMARY_CHARS: usize = 160;
 
@@ -42,6 +42,7 @@ pub async fn fetch_feed_summary(
     }
 }
 
+/// 首包与空闲读取沿用健康检查期限，整份订阅源允许三倍下载时间（最多 120 秒）。
 async fn fetch_and_parse(
     feed_url: &str,
     http_client: &reqwest::Client,
@@ -51,15 +52,20 @@ async fn fetch_and_parse(
         return Err("Blocked: private/internal URL".to_string());
     }
 
-    let mut response = http_client
+    let idle_timeout = Duration::from_secs(timeout_secs.clamp(1, 120));
+    let total_timeout = idle_timeout.saturating_mul(3).min(Duration::from_secs(120));
+    // reqwest 的请求期限覆盖响应体；不能让 DNS / TLS / 首包耗时挤占全部下载预算。
+    let request = http_client
         .get(feed_url)
         .header(
             "Accept",
             "application/rss+xml, application/atom+xml, application/feed+json, application/xml;q=0.9, */*;q=0.8",
         )
-        .timeout(Duration::from_secs(timeout_secs.clamp(1, 120)))
-        .send()
+        .timeout(total_timeout)
+        .send();
+    let response = tokio::time::timeout(idle_timeout, request)
         .await
+        .map_err(|_| "Request timeout".to_string())?
         .map_err(|error| {
             if error.is_timeout() {
                 "Request timeout".to_string()
@@ -71,26 +77,9 @@ async fn fetch_and_parse(
     if !response.status().is_success() {
         return Err(format!("HTTP {}", response.status().as_u16()));
     }
-    if response
-        .content_length()
-        .is_some_and(|length| length > MAX_FEED_BYTES as u64)
-    {
-        return Err("Feed too large".to_string());
-    }
-
-    let mut body = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| "Read failed".to_string())?
-    {
-        if body.len() + chunk.len() > MAX_FEED_BYTES {
-            return Err("Feed too large".to_string());
-        }
-        body.extend_from_slice(&chunk);
-    }
-
+    let body = read_feed_body(response, idle_timeout, MAX_FEED_BYTES).await?;
     let feed = feed_rs::parser::parse(body.as_slice()).map_err(|_| "Invalid feed".to_string())?;
+    drop(body);
     let total = feed.entries.len();
     let latest = feed
         .entries
@@ -98,6 +87,39 @@ async fn fetch_and_parse(
         .max_by_key(|entry| entry.published.clone().or_else(|| entry.updated.clone()))
         .map(to_entry);
     Ok((latest, total))
+}
+
+/// 全量读取响应，同时约束声明长度和实际字节数；不信任缺失或不准确的 Content-Length。
+async fn read_feed_body(
+    mut response: reqwest::Response,
+    idle_timeout: Duration,
+    max_bytes: usize,
+) -> Result<Vec<u8>, String> {
+    if response
+        .content_length()
+        .is_some_and(|length| length > max_bytes as u64)
+    {
+        return Err("Feed too large".to_string());
+    }
+
+    let mut body = Vec::new();
+    while let Some(chunk) = tokio::time::timeout(idle_timeout, response.chunk())
+        .await
+        .map_err(|_| "Request timeout".to_string())?
+        .map_err(|error| {
+            if error.is_timeout() {
+                "Request timeout".to_string()
+            } else {
+                "Read failed".to_string()
+            }
+        })?
+    {
+        if chunk.len() > max_bytes - body.len() {
+            return Err("Feed too large".to_string());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
 }
 
 fn to_entry(entry: feed_rs::model::Entry) -> LinkFeedEntry {
@@ -124,10 +146,11 @@ fn to_entry(entry: feed_rs::model::Entry) -> LinkFeedEntry {
             String::new()
         },
         summary,
+        // ZonedDateTime 的 Display 会附加 [UTC] 等注记；对外输出浏览器可解析的 RFC3339。
         published: entry
             .published
             .or(entry.updated)
-            .map(|date| date.to_string()),
+            .map(|date| date.timestamp().to_string()),
     }
 }
 

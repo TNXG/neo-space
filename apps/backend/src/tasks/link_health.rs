@@ -109,10 +109,10 @@ pub async fn check_links(
     state: &SharedState,
     links: Vec<Link>,
 ) -> Vec<(LinkHealthStatus, Option<LinkFeedSummary>)> {
-    let concurrency_limit = (links.len() / 2).clamp(3, 17);
+    // 每条友链同时请求首页和订阅源；限制为最多 8 个出站请求，避免突发连接拖垮出口。
     stream::iter(links)
         .map(|link| async move { check_link(state, &link).await })
-        .buffer_unordered(concurrency_limit)
+        .buffer_unordered(4)
         .collect()
         .await
 }
