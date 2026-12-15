@@ -44,16 +44,18 @@ jobs:
       - name: Export Alpine ONNX Runtime libraries
         run: |
           onnxruntime_lib_path="$RUNNER_TEMP/onnxruntime-musl"
-          mkdir -p "$onnxruntime_lib_path"
+          mkdir -p "$onnxruntime_lib_path/usr/lib"
           docker run --rm \
             --volume "$onnxruntime_lib_path:/export" \
             alpine:3.23 \
             sh -euxc '
               apk add --no-cache onnxruntime-dev
-              cp -a /usr/lib/. /export/
+              cp -a /usr/lib/. /export/usr/lib/
             '
           sudo chown -R "$(id -u):$(id -g)" "$onnxruntime_lib_path"
-          echo "ORT_LIB_PATH=$onnxruntime_lib_path" >> "$GITHUB_ENV"
+          echo "ORT_LIB_PATH=$onnxruntime_lib_path/usr/lib" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_SYSROOT_DIR=$onnxruntime_lib_path" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_LIBDIR=$onnxruntime_lib_path/usr/lib/pkgconfig" >> "$GITHUB_ENV"
 
       - name: Build binary
         working-directory: apps/backend
@@ -61,7 +63,8 @@ jobs:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
           CARGO_PROFILE_RELEASE_LTO: "false"
-          ORT_PREFER_DYNAMIC_LINK: "1"
+          # 使用目标 sysroot 的 pkg-config 元数据，避免 ort-sys 回退到动态库复制。
+          PKG_CONFIG_ALLOW_CROSS: "1"
         run: |
           export RUSTFLAGS="-C target-feature=-crt-static -C link-arg=-Wl,-rpath-link=$ORT_LIB_PATH"
           cargo build --locked --release --target x86_64-unknown-linux-musl
